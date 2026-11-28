@@ -1,7 +1,6 @@
 'use client';
 
-import { BACKEND_API_ROUTE } from "@/lib/constants";
-import { ChangeEvent, useState } from "react";
+import { type ChangeEvent, useState } from "react";
 import { FiUpload } from "react-icons/fi";
 import { useRouter } from "next/navigation";
 import ErrorMessageDiv from "../widespread-components/ErrorMessageDiv";
@@ -11,7 +10,6 @@ const UploadCSVComponent = ({ isLoading, setIsLoading }: { isLoading: boolean, s
 
     const router = useRouter();
     const onFileUpload = async (e: ChangeEvent<HTMLInputElement>) => {
-        setIsLoading(true);
         const file = e.target.files?.[0];
         if (!file) return;
         if (!file.name.toLowerCase().endsWith(".csv")) {
@@ -19,8 +17,11 @@ const UploadCSVComponent = ({ isLoading, setIsLoading }: { isLoading: boolean, s
             setError("Only .csv files allowed");
             return;
         }
+        setError("");
+        setIsLoading(true);
         const formData = new FormData();
         formData.append("file", file);
+        let navigating = false;
         try {
             const res = await fetch(`/api/uploads/csv`, {
                 method: "POST",
@@ -29,23 +30,25 @@ const UploadCSVComponent = ({ isLoading, setIsLoading }: { isLoading: boolean, s
 
             const body = await res.json().catch(() => ({}));
             if (!res.ok) {
-                setError(body.details ?? "Upload Failed");
+                setError(body.detail ?? body.details ?? "Upload Failed");
                 return;
             }
-            // console.log(body);
             localStorage.setItem("file-path", JSON.stringify(body));
-            router.push(`project/${body.file_id}`);
-            setError('');
-
+            navigating = true;
+            router.push(`/project/${body.file_id}`);
         } catch (e) {
             setError("Upload Failed");
+        } finally {
+            if (!navigating) {
+                e.target.value = "";
+                setIsLoading(false);
+            }
         }
-        setTimeout(() => { setIsLoading(false); }, 1000)
 
     }
     return (
         <>
-            <label htmlFor="uploadImage" className='cursor-pointer'>
+            <label htmlFor="uploadImage" className={`cursor-pointer ${isLoading ? 'pointer-events-none opacity-60' : ''}`}>
                 <h3 className='tracking-tight'>Upload CSV File</h3>
                 <div className='bg-background2 flex flex-col items-center justify-center h-24 rounded-lg'>
                     <FiUpload className='text-[25.4px]' />
@@ -62,6 +65,7 @@ const UploadCSVComponent = ({ isLoading, setIsLoading }: { isLoading: boolean, s
                 multiple={false}
                 onChange={onFileUpload}
                 accept=".csv,text/csv"
+                disabled={isLoading}
             />
 
         </>

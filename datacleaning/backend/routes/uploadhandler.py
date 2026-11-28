@@ -2,7 +2,7 @@ import csv
 import io
 import uuid
 from pathlib import Path
-from fastapi import APIRouter, HTTPException,File,UploadFile
+from fastapi import APIRouter, HTTPException, File, UploadFile
 from pydantic import BaseModel
 from loadingdata import splitUrlAndFile,loadDataViaKaggle
 router = APIRouter(
@@ -10,8 +10,9 @@ router = APIRouter(
     tags=["upload"],
 )
 
-UPLOAD_DIR = Path("./uploads")
-UPLOAD_DIR.mkdir(exist_ok=True) # what is this
+BASE_DIR = Path(__file__).resolve().parents[1]
+UPLOAD_DIR = BASE_DIR / "uploads"
+UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 MAX_SIZE = 5 * 1024 * 1024
 
@@ -19,7 +20,7 @@ MAX_SIZE = 5 * 1024 * 1024
 async def upload_csv(file : UploadFile = File(...)): # and this
     if not file.filename.lower().endswith(".csv"):
         raise HTTPException(400, "Only .csv files are allowed")
-    
+
     contents = await file.read()
     if len(contents) > MAX_SIZE:
         raise HTTPException(400, "Invalid CSV file")
@@ -45,7 +46,6 @@ async def load_kaggle(pathData : PathRes):
     fileRes = loadDataViaKaggle(pathLoc,file)
     if(not fileRes["success"]):
         raise HTTPException(400, fileRes["error"])
-    
+
     file_id = uuid.uuid4().hex
     return {"file_id" : file_id,"method" : "kaggle", "original_name":pathData.path}
-    

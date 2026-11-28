@@ -2,293 +2,301 @@
 
 import { BACKEND_WEBSOCKET } from "@/lib/constants";
 import { generateRandomNumber } from "@/lib/idgen";
-import Form from "next/form";
+import LoadingScreen from "@/components/widespread-components/LoadingScreen";
 import Link from "next/link";
-import { notFound } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { IoSend } from "react-icons/io5";
 import z from "zod";
 
 interface ChatMessage {
-    type: "progress" | "question" | "confirmation" | "table" | "table_question",
-    progress?: string,
-    prompt?: any,
-    options?: {
-        columns: string[];
-        rows: string[];
-        row_options: string[][]
-    } | null | undefined | string[],
-    data?: {
-        columns: string[];
-        rows: any[][];
-    },
-    time: Date,
-    id: string,
-    multivalue?: boolean
+    type: "progress" | "question" | "confirmation" | "table" | "table_question" | "download" | "user_response";
+    progress?: string;
+    prompt?: string;
+    options?: { columns: string[]; rows: string[]; row_options: string[][] } | string[] | null;
+    data?: { columns: string[]; rows: any[][] };
+    time: Date;
+    id: string;
+    multivalue?: boolean | null;
+    filename?: string;
+    url?: string;
+    response?: string;
 }
 
-const AgentBackEndMessageSchema = z.object({
-    time: z.string(),
-    agent: z.number(),
-    id: z.hex().length(32),
-})
+type PendingQuestion = {
+    id: string;
+    agent: number;
+    type: "question" | "confirmation" | "table_question";
+    prompt?: string;
+    options?: { columns: string[]; rows: string[]; row_options: string[][] } | string[] | null;
+    multivalue?: boolean | null;
+};
 
-const ProgressSchema = z.object({
-    type: z.literal("progress"),
-    progress: z.string(),
-}).extend(AgentBackEndMessageSchema.shape)
-
+const AgentBackendSchema = z.object({ time: z.string(), agent: z.number(), id: z.hex().length(32) });
+const ProgressSchema = z.object({ type: z.literal("progress"), progress: z.string() }).extend(AgentBackendSchema.shape);
 const QuestionSchema = z.object({
     type: z.enum(["question", "confirmation"]),
     prompt: z.string(),
     options: z.array(z.string()).optional().nullable(),
-    multivalue: z.boolean().optional().nullable()
-}).extend(AgentBackEndMessageSchema.shape)
-
+    multivalue: z.boolean().optional().nullable(),
+}).extend(AgentBackendSchema.shape);
 const TableQuestionSchema = z.object({
-    type: z.enum(["question", "confirmation"]),
+    type: z.literal("table_question"),
     prompt: z.string(),
-    options: z.object({ columns: z.array(z.string()), rows: z.array(z.string()), row_options: z.array(z.array(z.string())) }).optional().nullable()
-}).extend(AgentBackEndMessageSchema.shape)
-
+    options: z.object({ columns: z.array(z.string()), rows: z.array(z.string()), row_options: z.array(z.array(z.string())) }).optional().nullable(),
+}).extend(AgentBackendSchema.shape);
 const TableSchema = z.object({
     type: z.literal("table"),
-    data: z.object({
-        columns: z.array(z.string()),
-        rows: z.array(z.array(z.any())),
-    }),
-}).extend(AgentBackEndMessageSchema.shape)
-
-type ProgressType = z.infer<typeof ProgressSchema>;
-type QuestionsType = z.infer<typeof QuestionSchema>;
-type TableType = z.infer<typeof TableSchema>;
-type TableQuestionType = z.infer<typeof TableQuestionSchema>;
-
-const AgentMessageSchema = z.object({
-    type: z.enum(["progress", "question", "confirmation", "table"]),
-    progress: z.string().optional(),
-    prompt: z.any().optional(),
-    data: z.object({
-        columns: z.array(z.string()),
-        rows: z.array(z.array(z.any())),
-    }).optional(),
-    time: z.date(),
-    multivalue: z.boolean().optional(),
-    options: z.union([z.object({ columns: z.array(z.string()), rows: z.array(z.string()), row_options: z.array(z.array(z.string())) }), z.array(z.string())]).optional().nullable(),
-    id: z.hex().length(32),
-})
-
-type AgentMessageType = z.infer<typeof AgentMessageSchema>;
+    data: z.object({ columns: z.array(z.string()), rows: z.array(z.array(z.any())) }),
+}).extend(AgentBackendSchema.shape);
+const DownloadSchema = z.object({ type: z.literal("download"), filename: z.string(), url: z.string() }).extend(AgentBackendSchema.shape);
 
 const ValidFileObject = z.object({
     file_id: z.hex().length(32),
     method: z.enum(["kaggle", "csv"]),
-    original_name: z.string().refine((fname) => /^[A-Za-z0-9][A-Za-z0-9-/]+[A-Za-z0-9]\.csv$/.test(fname), 'Invalid File Name')
-})
-
-interface ErrorObject {
-    metaError?: string[] | undefined,
-    file_id?: string[] | undefined,
-    original_name?: string[] | undefined,
-}
+    original_name: z.string(),
+});
 
 const WebSocketComponent = ({ projectid }: { projectid: string }) => {
-    const weRef = useRef<WebSocket | null>(null);
-    const [filePath, setFilePath] = useState<string>('train.csv');
-    const [message, setMessages] = useState<Record<number, ChatMessage[]>>({});
-    const [requireResponseId, setRequiredResponseId] = useState<string>('');
-    const [connected, setConnected] = useState<boolean>(false);
-    const [error, setError] = useState<ErrorObject>({ metaError: undefined, file_id: undefined, original_name: undefined });
+    const wsRef = useRef<WebSocket | null>(null);
+    const [filePath, setFilePath] = useState("train.csv");
+    const [messages, setMessages] = useState<Record<number, ChatMessage[]>>({});
+    const [pendingQuestion, setPendingQuestion] = useState<PendingQuestion | null>(null);
+    const [isStarting, setIsStarting] = useState(true);
+    const [answerText, setAnswerText] = useState("");
+    const [error, setError] = useState("");
+
     useEffect(() => {
-        const file = localStorage.getItem('file-path');
-        if (!file) {
-            console.log("File Error: ", file);
-            setError(prev => ({ ...prev, metaError: ['Something went wrong!'] }))
-            return;
-        }
-        const fileJson = ValidFileObject.safeParse(JSON.parse(file));
-        if (!fileJson.success) {
-            console.log("Parse Error: ", file, z.flattenError(fileJson.error).fieldErrors);
-            setError(z.flattenError(fileJson.error).fieldErrors);
-            return;
-        }
-        setFilePath(fileJson.data.original_name);
-        const ws = new WebSocket(`${BACKEND_WEBSOCKET}/websocket`);
-        weRef.current = ws;
-
-        ws.onopen = () => {
-            setConnected(true);
-            // ws.send(file);
-            ws.send(JSON.stringify({ type: "start", run_id: generateRandomNumber(8), op: "main", params: fileJson.data }))
-        }
-        ws.onclose = () => setConnected(false);
-        ws.onmessage = (e: MessageEvent<string>) => {
-            const rawMsg = JSON.parse(e.data);
-            console.log("Row MSg : ", rawMsg);
-            let msg: ProgressType | QuestionsType | TableType | TableQuestionType;
-            if (rawMsg.type === "done" || rawMsg.type === "error" || rawMsg.type === "cancelled") {
-                console.log("raw", rawMsg);
-                return;
+        try {
+            const stored = localStorage.getItem("file-path");
+            if (!stored) throw new Error("The uploaded file details could not be found. Please upload the file again.");
+            const parsed = ValidFileObject.safeParse(JSON.parse(stored));
+            if (!parsed.success || parsed.data.file_id !== projectid) {
+                throw new Error("The file details are invalid or do not match this project. Please upload the file again.");
             }
-            if (rawMsg.type === "progress") {
-                console.log("Progress", rawMsg);
-                msg = ProgressSchema.parse(rawMsg);
-            } else if (rawMsg.type === "table") {
-                console.log("Table", rawMsg);
-                msg = TableSchema.parse(rawMsg);
-            } else if (rawMsg.type === "table_question") {
-                console.log("Table Question", rawMsg);
-                msg = TableQuestionSchema.parse(rawMsg);
-            } else {
-                console.log("Question", rawMsg);
-                msg = QuestionSchema.parse(rawMsg);
-            }
-            const agent = msg.agent;
-            const date = new Date(msg.time);
-            setMessages((prev) => ({ ...prev, [agent]: [...(prev?.[agent] ?? []), AgentMessageSchema.parse({ ...msg, time: date })] }));
-            setRequiredResponseId(msg.id);
-            console.log(msg);
-        };
 
+            setFilePath(parsed.data.original_name);
+            const ws = new WebSocket(`${BACKEND_WEBSOCKET}/websocket`);
+            wsRef.current = ws;
+            ws.onopen = () => ws.send(JSON.stringify({ type: "start", run_id: generateRandomNumber(8), op: "main", params: parsed.data }));
+            ws.onclose = () => setIsStarting(false);
+            ws.onerror = () => {
+                setError("Could not connect to the data-cleaning server.");
+                setIsStarting(false);
+            };
+            ws.onmessage = (event: MessageEvent<string>) => {
+                const raw = JSON.parse(event.data);
+                if (raw.type === "done" || raw.type === "cancelled") {
+                    setIsStarting(false);
+                    return;
+                }
+                if (raw.type === "error") {
+                    setError(raw.message ?? raw.progress ?? "The data-cleaning process failed.");
+                    setIsStarting(false);
+                    return;
+                }
 
-        return () => ws.close();
-    }, []);
+                let msg: z.infer<typeof ProgressSchema> | z.infer<typeof QuestionSchema> | z.infer<typeof TableQuestionSchema> | z.infer<typeof TableSchema> | z.infer<typeof DownloadSchema>;
+                if (raw.type === "progress") msg = ProgressSchema.parse(raw);
+                else if (raw.type === "table") {
+                    msg = TableSchema.parse(raw);
+                    setIsStarting(false);
+                } else if (raw.type === "table_question") msg = TableQuestionSchema.parse(raw);
+                else if (raw.type === "download") msg = DownloadSchema.parse(raw);
+                else msg = QuestionSchema.parse(raw);
 
-    const submitQuestion = (id: string, orgMsg: { rows: string[], columns: string[], row_options: string[][] }, formData: FormData) => {
-        const rowPos = Object.fromEntries(orgMsg.rows.map((ele, eleIndex) => [eleIndex, ele.replaceAll(" ", "_")]))
-        const colPos = Object.fromEntries(orgMsg.columns.slice(1).map((ele, eleIndex) => [eleIndex, ele.replaceAll(" ", "_")]))
-        const res: Record<string, Record<string, string>> = {};
-        formData.forEach((val, key) => {
-            const [rowIndex, colIndex] = key.split(' ');
-            res[rowPos[rowIndex]] = { ...res[rowPos[rowIndex]], [colPos[colIndex]]: val as string };
-        })
-        weRef.current?.send(JSON.stringify({ id, type: "answer", value: res }));
-    }
+                const agent = msg.agent;
+                const date = new Date(msg.time);
+                const chatMessage = { ...msg, time: date } as ChatMessage;
+                setMessages((current) => ({ ...current, [agent]: [...(current[agent] ?? []), chatMessage] }));
+                if (msg.type === "question" || msg.type === "confirmation" || msg.type === "table_question") {
+                    setPendingQuestion({
+                        id: msg.id,
+                        agent,
+                        type: msg.type,
+                        prompt: msg.prompt,
+                        options: "options" in msg ? msg.options : undefined,
+                        multivalue: "multivalue" in msg ? msg.multivalue : undefined,
+                    });
+                }
+            };
+            return () => ws.close();
+        } catch (cause) {
+            setError(cause instanceof Error ? cause.message : "Could not load this project.");
+            setIsStarting(false);
+        }
+    }, [projectid]);
+
+    const sendAnswer = (question: PendingQuestion, value: unknown, display: string) => {
+        if (pendingQuestion?.id !== question.id || wsRef.current?.readyState !== WebSocket.OPEN) return;
+        wsRef.current.send(JSON.stringify({ id: question.id, type: "answer", value }));
+        setMessages((current) => ({
+            ...current,
+            [question.agent]: [...(current[question.agent] ?? []), {
+                id: `answer-${question.id}`,
+                type: "user_response",
+                response: display,
+                time: new Date(),
+            }],
+        }));
+        setPendingQuestion(null);
+        setAnswerText("");
+    };
+
+    const submitTextAnswer = (event: FormEvent<HTMLFormElement>) => {
+        event.preventDefault();
+        if (!pendingQuestion || pendingQuestion.type !== "question" || (Array.isArray(pendingQuestion.options) && pendingQuestion.multivalue)) return;
+        const answer = answerText.trim();
+        if (!answer) return;
+        sendAnswer(pendingQuestion, answer, answer);
+    };
+
+    const submitCheckboxAnswer = (event: FormEvent<HTMLFormElement>, question: PendingQuestion) => {
+        event.preventDefault();
+        const selected = new FormData(event.currentTarget).getAll("answer").map(String);
+        sendAnswer(question, selected, selected.length ? selected.join(", ") : "No values selected");
+    };
+
+    const submitTableAnswer = (event: FormEvent<HTMLFormElement>, question: PendingQuestion, table: { columns: string[]; rows: string[]; row_options: string[][] }) => {
+        event.preventDefault();
+        const rowKeys = Object.fromEntries(table.rows.map((row, index) => [index, row.replaceAll(" ", "_")]));
+        const colKeys = Object.fromEntries(table.columns.slice(1).map((column, index) => [index, column.replaceAll(" ", "_")]));
+        const result: Record<string, Record<string, string>> = {};
+        new FormData(event.currentTarget).forEach((value, key) => {
+            const [rowIndex, colIndex] = key.split(" ");
+            result[rowKeys[rowIndex]] = { ...result[rowKeys[rowIndex]], [colKeys[colIndex]]: String(value) };
+        });
+        const display = Object.entries(result).map(([row, values]) => `${row.replaceAll("_", " ")}: ${Object.entries(values).map(([key, value]) => `${key.replaceAll("_", " ")} = ${value}`).join(", ")}`).join("; ");
+        sendAnswer(question, result, display || "Submitted choices");
+    };
+
+    const onComposerKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+        if (event.key === "Enter" && !event.shiftKey) {
+            event.preventDefault();
+            event.currentTarget.form?.requestSubmit();
+        }
+    };
 
     return (
-        <div className="font-Inter">
+        <div className="min-h-screen font-Inter pb-28">
+            {isStarting && <LoadingScreen message="Loading dataset and starting agents..." />}
             <aside className="flex bg-primary-headings text-background px-4 py-2 items-center gap-2">
-                <Link href={'/'}>
-                    <h5 className="hover:bg-mutedheadings/50 tracking-tight px-2 py-1 cursor rounded-md" >Data Cleaner</h5>
+                <Link href="/">
+                    <h5 className="hover:bg-mutedheadings/50 tracking-tight px-2 py-1 rounded-md">Data Cleaner</h5>
                 </Link>
                 <p>/</p>
-                <h5 className="" >{filePath}</h5>
+                <h5>{filePath}</h5>
             </aside>
-            <main className="w-full h-full flex justify-center">
-                <div className="w-3/5">
-                    <div className="w-full h-full mt-6 mb-20">
-                        {Object.entries(message).map(agentMessages => {
-                            console.log("Messages", agentMessages);
-                            return (
-                                <div className="flex gap-2 mb-4" key={agentMessages[0]}>
-                                    <div className="w-20">
-                                        <h6 className="whitespace-pre bg-background2 h-fit rounded-xl px-2 py-2 font-semibold ">Agent {agentMessages[0]}</h6>
-                                    </div>
-                                    <div className="bg-background2 rounded-xl px-2 py-2 w-[calc(100%-100px)]">
-                                        {agentMessages[1].map(msg => {
-                                            if (msg.type === "progress") {
-                                                return (<div className="mb-1 " key={msg.id}>{msg.progress}</div>)
-                                            } if (msg.type === "question") {
 
-                                            }
-                                            if (msg.type === "table_question") {
-                                                const tableOption = msg.options as {
-                                                    columns: string[];
-                                                    rows: string[];
-                                                    row_options: string[][]
-                                                }
-                                                return (
-                                                    <Form key={msg.id} action={(f) => submitQuestion(msg.id, tableOption, f)}>
-                                                        <div className="w-full overflow-x-auto">
-                                                            <p>Question</p>
-                                                            <table key={msg.id}>
-                                                                <thead>
-                                                                    <tr>
-                                                                        {tableOption.columns.map(col => (
-                                                                            <th className="border border-border" key={col}>{col}</th>
-                                                                        ))}
-                                                                    </tr>
-                                                                </thead>
-                                                                <tbody>
-                                                                    {
-                                                                        tableOption.rows.map((row, rowIndex) => (
-                                                                            <tr key={rowIndex}>
-                                                                                <td key={`${rowIndex} main title`}>{row}</td>
-                                                                                {
-                                                                                    [...Array(tableOption.columns.length - 1)].map((_, eleIndex) => (
-                                                                                        <td key={`${rowIndex} ${eleIndex}`}>
-                                                                                            <select name={`${rowIndex} ${eleIndex}`}>
-                                                                                                {tableOption.row_options[eleIndex].map(ele => (
-                                                                                                    <option key={ele} value={ele}>{ele}</option>
-                                                                                                ))}
-                                                                                            </select>
-                                                                                        </td>
-                                                                                    ))
-                                                                                }
-                                                                            </tr>
-                                                                        ))
-                                                                    }
-                                                                </tbody>
-                                                            </table>
-                                                            <button className="button-effects">Submit</button>
+            <main className="w-full flex justify-center px-3">
+                <div className="w-full max-w-5xl">
+                    {error && <p role="alert" className="mt-4 rounded-lg border border-red-300 bg-red-50 p-3 text-red-700">{error}</p>}
+                    {Object.entries(messages).map(([agent, agentMessages]) => (
+                        <section className="flex gap-3 my-4" key={agent}>
+                            <div className="w-20 shrink-0">
+                                <h6 className="whitespace-nowrap bg-background2 rounded-xl px-2 py-2 font-semibold">Agent {agent}</h6>
+                            </div>
+                            <div className="min-w-0 flex-1 space-y-3 rounded-xl bg-background2 p-3">
+                                {agentMessages.map((msg) => {
+                                    if (msg.type === "user_response") {
+                                        return <div key={msg.id} className="flex justify-end"><div className="max-w-[80%] rounded-2xl bg-primary-headings px-4 py-2 text-background"><span className="block text-xs opacity-70">You</span>{msg.response}</div></div>;
+                                    }
+                                    if (msg.type === "progress") return <p key={msg.id}>{msg.progress}</p>;
+                                    if (msg.type === "question") {
+                                        const question: PendingQuestion = { id: msg.id, agent: Number(agent), type: msg.type, prompt: msg.prompt, options: msg.options, multivalue: msg.multivalue };
+                                        return (
+                                            <div key={msg.id} className="rounded-xl bg-white p-3 shadow-sm">
+                                                <p className="mb-2">{msg.prompt}</p>
+                                                {Array.isArray(msg.options) && msg.multivalue && (
+                                                    <form onSubmit={(event) => submitCheckboxAnswer(event, question)} className="mt-2">
+                                                        <div className="mb-2 max-h-64 overflow-y-auto rounded border border-border p-2">
+                                                            {msg.options.map((option) => <label key={option} className="flex items-center gap-2 py-1"><input type="checkbox" name="answer" value={option} /><span>{option}</span></label>)}
                                                         </div>
-                                                    </Form>
-                                                )
-                                            }
-                                            if (msg.type === "confirmation") {
-                                                return (
-                                                    <div key={msg.id}>
-                                                        <p>{msg.prompt}</p>
-                                                        <div onClick={() => {
-                                                            if (msg.id !== requireResponseId) { return; }
-                                                            weRef.current?.send(JSON.stringify({ id: msg.id, type: "answer", value: "yes" }))
-                                                        }} className="button-effects" >Yes</div>
-                                                        <div onClick={() => {
-                                                            if (msg.id !== requireResponseId) { return; }
-                                                            weRef.current?.send(JSON.stringify({ id: msg.id, type: "answer", value: "no" }))
-                                                        }} className="button-effects" >No</div>
-                                                    </div>
-                                                )
-                                            }
-                                            return (
-                                                <div key={msg.id} className="w-full overflow-x-auto">
-                                                    <table>
-                                                        <thead>
-                                                            <tr>
-                                                                {msg.data?.columns.map(col => (
-                                                                    <th className="border border-border" key={col}>{col}</th>
-                                                                ))}
-                                                            </tr>
-                                                        </thead>
-                                                        <tbody>
-                                                            {
-                                                                msg.data?.rows.map((row, rowIndex) => (
-                                                                    <tr key={rowIndex}>{
-                                                                        row.map((ele, eleIndex) => (
-                                                                            <td key={`${rowIndex} ${ele} ${eleIndex}`}>{ele}</td>
-                                                                        ))
-                                                                    }</tr>
-                                                                ))
-                                                            }
-                                                        </tbody>
-                                                    </table>
+                                                        <button disabled={pendingQuestion?.id !== msg.id} className="button-effects rounded-lg bg-buttons px-3 py-2 text-background disabled:opacity-50" type="submit">Submit selected values</button>
+                                                    </form>
+                                                )}
+                                            </div>
+                                        );
+                                    }
+                                    if (msg.type === "confirmation") {
+                                        const question: PendingQuestion = { id: msg.id, agent: Number(agent), type: msg.type, prompt: msg.prompt };
+                                        return (
+                                            <div key={msg.id} className="rounded-xl bg-white p-3 shadow-sm">
+                                                <p className="mb-3">{msg.prompt}</p>
+                                                <div className="flex gap-2">
+                                                    {["yes", "no"].map((answer) => <button key={answer} type="button" disabled={pendingQuestion?.id !== msg.id} onClick={() => sendAnswer(question, answer, answer)} className="button-effects rounded-lg bg-buttons px-3 py-2 capitalize text-background disabled:opacity-50">{answer}</button>)}
                                                 </div>
-                                            )
-                                        })}
-                                    </div>
-                                </div>
-                            )
-                        })}
-                    </div>
-                    <div className="w-full left-0 fixed bottom-0 flex justify-center px-2 pb-2 bg-background">
-                        <textarea
-                            placeholder="Enter your next answer"
-                            className={`border-2 w-3/5 h-20 resize-none min-h-20 field-sizing-content rounded-xl px-4 py-2 text-[15.74px] border-para `}
-                        />
-                    </div>
+                                            </div>
+                                        );
+                                    }
+                                    if (msg.type === "table_question") {
+                                        const table = msg.options;
+                                        if (!table || Array.isArray(table)) return <p key={msg.id}>This question did not include choices.</p>;
+                                        const question: PendingQuestion = { id: msg.id, agent: Number(agent), type: msg.type, prompt: msg.prompt, options: table };
+                                        return (
+                                            <div key={msg.id} className="rounded-xl bg-white p-3 shadow-sm">
+                                                <p className="mb-3">{msg.prompt}</p>
+                                                <form onSubmit={(event) => submitTableAnswer(event, question, table)}>
+                                                    <div className="max-w-full overflow-x-auto">
+                                                        <table className="w-max min-w-full table-auto border-collapse">
+                                                            <thead><tr>{table.columns.map((column) => <th className="whitespace-nowrap border border-border px-3 py-2 text-left" key={column}>{column}</th>)}</tr></thead>
+                                                            <tbody>{table.rows.map((row, rowIndex) => (
+                                                                <tr key={rowIndex}>
+                                                                    <td className="whitespace-nowrap border border-border px-3 py-2">{row}</td>
+                                                                    {table.columns.slice(1).map((_, columnIndex) => (
+                                                                        <td className="whitespace-nowrap border border-border px-3 py-2" key={`${rowIndex}-${columnIndex}`}>
+                                                                            <select className="min-w-max rounded border border-border p-1" name={`${rowIndex} ${columnIndex}`}>
+                                                                                {table.row_options[columnIndex]?.map((option) => <option key={option} value={option}>{option}</option>)}
+                                                                            </select>
+                                                                        </td>
+                                                                    ))}
+                                                                </tr>
+                                                            ))}</tbody>
+                                                        </table>
+                                                    </div>
+                                                    <button disabled={pendingQuestion?.id !== msg.id} className="button-effects mt-3 rounded-lg bg-buttons px-3 py-2 text-background disabled:opacity-50">Submit choices</button>
+                                                </form>
+                                            </div>
+                                        );
+                                    }
+                                    if (msg.type === "download") {
+                                        return <a key={msg.id} className="inline-flex rounded-lg bg-buttons px-4 py-2 text-background underline" href={msg.url}>{`Download ${msg.filename ?? "cleaned CSV"}`}</a>;
+                                    }
+                                    if (msg.type === "table" && msg.data) {
+                                        return (
+                                            <div key={msg.id} className="max-w-full overflow-x-auto rounded-xl bg-white p-2">
+                                                <table className="w-max min-w-full table-auto border-collapse">
+                                                    <thead><tr>{msg.data.columns.map((column) => <th className="whitespace-nowrap border border-border px-3 py-2 text-left" key={column}>{column}</th>)}</tr></thead>
+                                                    <tbody>{msg.data.rows.map((row, rowIndex) => <tr key={rowIndex}>{row.map((value, columnIndex) => <td className="whitespace-nowrap border border-border px-3 py-2" key={`${rowIndex}-${columnIndex}`}>{value === null ? "" : String(value)}</td>)}</tr>)}</tbody>
+                                                </table>
+                                            </div>
+                                        );
+                                    }
+                                    return null;
+                                })}
+                            </div>
+                        </section>
+                    ))}
                 </div>
             </main>
-        </div>
-    )
-}
 
-export default WebSocketComponent
+            <form onSubmit={submitTextAnswer} className="fixed bottom-0 left-0 z-30 flex w-full justify-center border-t border-border bg-background/95 px-3 py-3 backdrop-blur">
+                <div className="flex w-full max-w-5xl items-end gap-2 rounded-2xl border border-border bg-white p-2 shadow-lg">
+                    <textarea
+                        value={answerText}
+                        onChange={(event) => setAnswerText(event.target.value)}
+                        onKeyDown={onComposerKeyDown}
+                        disabled={!pendingQuestion || pendingQuestion.type !== "question" || (Array.isArray(pendingQuestion.options) && pendingQuestion.multivalue === true)}
+                        placeholder={pendingQuestion?.type === "question" ? "Type your answer... (Enter to submit, Shift+Enter for a new line)" : "Waiting for a question..."}
+                        aria-label="Your response"
+                        className="max-h-36 min-h-11 flex-1 resize-y rounded-xl px-3 py-2 outline-none disabled:bg-background2"
+                    />
+                    <button type="submit" aria-label="Submit response" disabled={!answerText.trim() || !pendingQuestion || pendingQuestion.type !== "question" || (Array.isArray(pendingQuestion.options) && pendingQuestion.multivalue === true)} className="button-effects flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-buttons text-background disabled:opacity-40">
+                        <IoSend aria-hidden="true" />
+                    </button>
+                </div>
+            </form>
+        </div>
+    );
+};
+
+export default WebSocketComponent;

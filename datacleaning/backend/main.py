@@ -3,7 +3,7 @@
 #RUn : fastapi dev main.py
 from reporter import Reporter
 from fastapi import FastAPI
-from routes import uploadhandler,websockethandler
+from routes import uploadhandler, websockethandler, downloadhandler
 from fastapi.middleware.cors import CORSMiddleware
 
 app = FastAPI()
@@ -19,4 +19,5 @@ app.add_middleware(
 
 app.include_router(uploadhandler.router)
 app.include_router(websockethandler.router)
+app.include_router(downloadhandler.router)
 
