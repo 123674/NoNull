@@ -1,10 +1,9 @@
-import shutil
 import uuid
 from pathlib import Path
 from fastapi import APIRouter, HTTPException, File, UploadFile
 from pydantic import BaseModel
-from constants import UPLOAD_DIR
 from loadingdata import splitUrlAndFile, loadDataViaKaggle
+from storage import input_object_path, upload_csv_object
 router = APIRouter(
     prefix="/uploads",
     tags=["upload"],
@@ -23,7 +22,10 @@ async def upload_csv(file : UploadFile = File(...)): # and this
 
     file_id = uuid.uuid4().hex
 
-    (UPLOAD_DIR / f"{file_id}.csv").write_bytes(contents)
+    try:
+        upload_csv_object(input_object_path(file_id), contents)
+    except Exception as error:
+        raise HTTPException(502, "Could not save the CSV to file storage.") from error
 
     return {"file_id" : file_id,"method" : "csv", "original_name":file.filename}
 
@@ -48,10 +50,10 @@ async def load_kaggle(pathData : PathRes):
         raise HTTPException(400, f"The selected CSV was not found in the Kaggle dataset: {file}")
 
     file_id = uuid.uuid4().hex
-    destination_path = UPLOAD_DIR / f"{file_id}.csv"
     try:
-        shutil.copyfile(source_path, destination_path)
-    except OSError as error:
-        raise HTTPException(500, "Could not save the Kaggle CSV to server storage.") from error
+        upload_csv_object(input_object_path(file_id), source_path.read_bytes())
+    except Exception as error:
+        print(f"Kaggle CSV storage upload failed: {type(error).__name__}: {error!r}")
+        raise HTTPException(502, "Could not save the Kaggle CSV to file storage.") from error
 
     return {"file_id" : file_id,"method" : "kaggle", "original_name":pathData.path}

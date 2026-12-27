@@ -3,3 +3,5 @@ pandas
 typing
 fastapi[standard]
 rapidfuzz
+supabase
+python-dotenv

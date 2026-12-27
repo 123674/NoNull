@@ -1,18 +1,24 @@
-from pathlib import Path
+import re
 
 from fastapi import APIRouter, HTTPException
-from fastapi.responses import FileResponse
-from constants import CLEANED_DIR
+from fastapi.responses import Response
+from storage import cleaned_object_path, download_object
 
 router = APIRouter()
 
 
 @router.get("/downloads/{filename}")
 async def download_cleaned_csv(filename: str):
-    # Restrict downloads to CSV files directly inside the cleaned output folder.
-    if Path(filename).name != filename or not filename.endswith(".csv"):
+    match = re.fullmatch(r"cleaned_([A-Fa-f0-9]{32})\.csv", filename)
+    if not match:
         raise HTTPException(status_code=404, detail="File not found")
-    path = CLEANED_DIR / filename
-    if not path.is_file():
+
+    try:
+        contents = download_object(cleaned_object_path(match.group(1)))
+    except Exception:
         raise HTTPException(status_code=404, detail="File not found")
-    return FileResponse(path, media_type="text/csv", filename=filename)
+    return Response(
+        content=contents,
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )

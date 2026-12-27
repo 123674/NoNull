@@ -1,12 +1,12 @@
+import io
 import json
 import re
 
 import pandas as pd
 from rapidfuzz import process
 
-from constants import CLEANED_DIR, UPLOAD_DIR
-from loadingdata import loadDataViaCSV
 from reporter import Reporter
+from storage import cleaned_object_path, download_object, input_object_path, upload_csv_object
 
 TRUE_VALUES = {"true", "t", "yes", "y", "1", "on"}
 FALSE_VALUES = {"false", "f", "no", "n", "0", "off"}
@@ -302,17 +302,13 @@ async def cleaner(r: Reporter, params):
     if not re.fullmatch(r"[A-Fa-f0-9]{32}", file_id):
         await r.report("error", message="The dataset file ID is missing or invalid. Upload the dataset again.", agent=1)
         return
-    dataset_path = UPLOAD_DIR / f"{file_id}.csv"
-    if not dataset_path.is_file():
-        await r.report("error", message="The uploaded dataset could not be found in server storage. Upload it again.", agent=1)
+    try:
+        dataset_contents = download_object(input_object_path(file_id))
+        df = pd.read_csv(io.BytesIO(dataset_contents))
+    except Exception as error:
+        await r.report("error", message=f"Could not load the uploaded dataset from file storage: {error}", agent=1)
         return
 
-    load_result = loadDataViaCSV(str(dataset_path))
-    if not load_result["success"]:
-        await r.report("error", message=str(load_result["error"]), agent=1)
-        return
-
-    df = load_result["data"]
     before_rows = len(df)
     df.columns = [str(col).strip().lower() for col in df.columns]
     # Keep duplicate headers distinct after normalizing them.
@@ -679,11 +675,19 @@ async def cleaner(r: Reporter, params):
         null_fills.append(f"{col} grouped by {groups_text}; {filled_total} filled, {remaining} remain{fallback_label}")
         await r.report("progress", progress=f"'{col}': filled {filled_total} of {missing} missing values; {remaining} remain.", agent=5)
 
-    CLEANED_DIR.mkdir(parents=True, exist_ok=True)
     safe_id = re.sub(r"[^A-Za-z0-9_-]", "", str(params.get("file_id") or "dataset")) or "dataset"
     output_name = f"cleaned_{safe_id}.csv"
-    output_path = CLEANED_DIR / output_name
-    df.to_csv(output_path, index=False)
+    output_buffer = io.StringIO()
+    df.to_csv(output_buffer, index=False)
+    try:
+        upload_csv_object(
+            cleaned_object_path(file_id),
+            output_buffer.getvalue().encode("utf-8"),
+            upsert=True,
+        )
+    except Exception as error:
+        await r.report("error", message=f"Could not save the cleaned dataset to file storage: {error}", agent=5)
+        return
     await r.report("download", agent=5, filename=output_name, url=f"/api/downloads/{output_name}")
     await r.report("table", data=df_to_json(pd.DataFrame([
         ["Starting rows", before_rows],
