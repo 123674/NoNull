@@ -7,3 +7,4 @@ export const UPLOADCSV : string = "/uploadcsv.png";
 export const UPLOADKAGGLELINK : string = "/uploadkagglelink.png";
 export const EFFORT : string = "/effort.png";
 export const EXPORT : string = "/export.png";
+export const AGENTCOLOURS : string[] = ["/1.png","/2.png","/3.png","/4.png","/5.png"];

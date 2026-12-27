@@ -1,6 +1,6 @@
 "use client";
 
-import { BACKEND_WEBSOCKET, LOGO_LIGHT } from "@/lib/constants";
+import { AGENTCOLOURS, BACKEND_WEBSOCKET, LOGO_LIGHT } from "@/lib/constants";
 import { generateRandomNumber } from "@/lib/idgen";
 import LoadingScreen from "@/components/widespread-components/LoadingScreen";
 import ConversionRulesEditor, { type ConversionRule } from "@/components/websockets-components/ConversionRulesEditor";
@@ -519,30 +519,17 @@ const WebSocketComponent = ({ projectid }: { projectid: string }) => {
             ? "Type yes/no"
             : pendingQuestion.type === "table_question"
                 ? pendingQuestion.options && !Array.isArray(pendingQuestion.options) && pendingQuestion.options.mode === "conversion_rules"
-                    ? "attribute operator category | unit => factor (one rule per line)..."
+                    ? "Enter one rule per line as attribute operator category | unit => factor. Example: plan == premium | $ => 0.01. Type skip to use factor 1"
                     : pendingQuestion.options && !Array.isArray(pendingQuestion.options) && pendingQuestion.options.mode === "derived_columns"
-                        ? "new_column = column1 operator column2_or_value..."
+                        ? "Enter one expression per line, like total = price * quantity or is_adult = age >= 18. Earlier derived columns can be used in later lines"
                         : pendingQuestion.options && !Array.isArray(pendingQuestion.options) && pendingQuestion.options.mode === "column_bounds"
-                            ? "column: lower, upper (one column per line)..."
-                            : "Type row: choice (one row per line)..."
+                            ? "Enter one line per numeric column as column: lower, upper. Use none for an unrestricted bound"
+                            : "Enter row: choice. For multiple columns, separate choices with commas or use Column=Choice pairs. Use Shift+Enter for another row"
                 : pendingQuestion.multivalue
-                    ? "Type choices separated by commas..."
+                    ? "Enter one or more available choices separated by commas, or type all / none"
                     : "Type your answer...";
 
 
-    const answerGuide = pendingQuestion?.type === "table_question"
-        ? pendingQuestion.options && !Array.isArray(pendingQuestion.options) && pendingQuestion.options.mode === "conversion_rules"
-            ? "Enter one rule per line as attribute operator category | unit => factor. Example: plan == premium | $ => 0.01. Type skip to use factor 1."
-            : pendingQuestion.options && !Array.isArray(pendingQuestion.options) && pendingQuestion.options.mode === "derived_columns"
-                ? "Enter one expression per line, like total = price * quantity or is_adult = age >= 18. Earlier derived columns can be used in later lines."
-                : pendingQuestion.options && !Array.isArray(pendingQuestion.options) && pendingQuestion.options.mode === "column_bounds"
-                    ? "Enter one line per numeric column as column: lower, upper. Use none for an unrestricted bound."
-                    : "Enter row: choice. For multiple columns, separate choices with commas or use Column=Choice pairs. Use Shift+Enter for another row."
-        : pendingQuestion?.type === "confirmation"
-            ? "Yes/no questions also accept true/false."
-            : pendingQuestion?.multivalue
-                ? "Enter one or more available choices separated by commas, or type all / none."
-                : null;
 
     const tableChoiceGuide = pendingQuestion?.type === "table_question" && pendingQuestion.options && !Array.isArray(pendingQuestion.options) && !pendingQuestion.options.mode
         ? pendingQuestion.options.columns.slice(1).map((column, index) => `${column}: ${(pendingQuestion.options as TableOptions).row_options[index]?.join(" / ") ?? ""}`).join("; ")
@@ -571,7 +558,7 @@ const WebSocketComponent = ({ projectid }: { projectid: string }) => {
                         <section className="my-5 flex gap-3 sm:gap-4" key={agent}>
                             <div className="w-10 shrink-0 sm:w-10">
                                 {/* <h2 className="whitespace-nowrap rounded-xl border border-border-dark bg-background2-dark px-2 py-2 text-center text-xs font-semibold text-mutedheadings-dark sm:text-sm">Agent {agent}</h2> */}
-                                <Image width={32} height={32} src={LOGO_LIGHT} alt="" priority className="rounded-lg object-cover" />
+                                <Image width={32} height={32} src={AGENTCOLOURS[parseInt(agent)-1]} alt="" priority className="rounded-lg object-cover" />
                             </div>
                             <div className="min-w-0 flex-1 space-y-3 rounded-2xl border border-border-dark bg-background2-dark p-3 sm:p-4">
                                 {agentMessages.map((msg) => {
@@ -702,7 +689,6 @@ const WebSocketComponent = ({ projectid }: { projectid: string }) => {
 
             <form onSubmit={submitTextAnswer} className="fixed bottom-0 left-0 z-30 flex w-full justify-center bg-background-dark/95 px-3 pb-3 pt-1 backdrop-blur">
                 <div className="w-full max-w-264">
-                    {answerGuide && <p className="mb-2 px-2 text-xs leading-5 text-placeholder-dark">{answerGuide}{tableChoiceGuide ? <span className="mt-1 block text-mutedheadings-dark">{tableChoiceGuide}</span> : null}</p>}
                     <div className="flex rounded-[28px] border border-border-dark bg-background2-dark px-2 shadow-[0_28px_100px_-48px_rgba(0,0,0,0.9)] sm:rounded-full sm:p-2.5">
                         <textarea
                             value={answerText}
