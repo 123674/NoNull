@@ -3,10 +3,11 @@ import { type FormEvent, useState } from 'react'
 import { useRouter } from "next/navigation";
 import { z } from 'zod';
 import ErrorMessageDiv from '../widespread-components/ErrorMessageDiv';
-const UploadKaggleComponent = ({ isLoading, setIsLoading }: { isLoading: boolean, setIsLoading: (state: boolean) => void }) => {
+import { IoSend } from 'react-icons/io5';
+const UploadKaggleComponent = ({ isLoading, setIsLoading, error, setError, validPath, setValidPath }: { isLoading: boolean, error: string, setError: (e: string) => void, validPath: boolean | null, setValidPath: (b: boolean) => void, setIsLoading: (state: boolean) => void }) => {
     const router = useRouter();
-    const [error, setError] = useState<string>('');
-    const [validPath, setValidPath] = useState<boolean | null>(null);
+
+
     const onPathUpload = async (event: FormEvent<HTMLFormElement>) => {
         event.preventDefault();
         const formData = new FormData(event.currentTarget);
@@ -30,9 +31,9 @@ const UploadKaggleComponent = ({ isLoading, setIsLoading }: { isLoading: boolean
             const res = await fetch(`/api/uploads/kaggle`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ path : filepath })
+                body: JSON.stringify({ path: filepath })
             });
-            
+
             const body = await res.json().catch(() => ({}));
             if (!res.ok) {
                 setError(body.detail ?? body.details ?? "Something went wrong! Try again later...");
@@ -52,13 +53,13 @@ const UploadKaggleComponent = ({ isLoading, setIsLoading }: { isLoading: boolean
     return (
         <form onSubmit={onPathUpload}>
             <div className='font-Inter'>
-                <h3 className='tracking-tight'>Kaggle Dataset Path</h3>
-                <div className='flex gap-2'>
+                <div className='flex flex-col gap-2 sm:flex-row'>
                     <input
                         id="path"
                         name="path"
-                        className={`border rounded-xl w-full px-4 py-2 text-[15.74px] ${error ? 'outline-red-500 border-red-500' : 'border-border'} ${validPath ? 'border-green-400' : ''} `}
-                        placeholder='Path Including the file name Eg:sujay1844/used-car-prices/train.csv'
+                        aria-label="Kaggle CSV dataset path"
+                        className={`min-w-0 flex-1 rounded-full border border-transparent bg-transparent px-3 py-3 text-sm text-primary-headings-dark outline-none placeholder:text-placeholder-dark focus:border-border-dark ${error ? '!border-red-400' : ''} ${validPath ? '!border-emerald-500' : ''}`}
+                        placeholder='Or paste a Kaggle CSV path...'
                         onChange={(e) => {
                             if (!e.target.value.endsWith(".csv")) {
                                 setError("The file path must end with filename and .csv");
@@ -74,12 +75,13 @@ const UploadKaggleComponent = ({ isLoading, setIsLoading }: { isLoading: boolean
                             setValidPath(true);
                         }}
                     />
-                    <button disabled={isLoading} type='submit' className='bg-buttons button-effects text-background w-fit px-4 rounded-xl py-2 disabled:opacity-50'>
-                        <span>{isLoading ? "Loading..." : "Load"}</span>
+                    <button type="submit" aria-label="Send response" disabled={isLoading} className={`button-effects ${isLoading ? 'bg-mutedheadings-dark' : 'bg-buttons-dark'} flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-background-dark disabled:opacity-40`}>
+                        <IoSend aria-hidden="true" />
                     </button>
+                    {/* <button disabled={isLoading} type='submit' className='button-effects w-full rounded-full bg-buttons-dark px-5 py-3 text-sm font-medium text-background-dark disabled:opacity-50 sm:w-auto'>
+                        <span>{isLoading ? "Loading..." : "Load"}</span>
+                    </button> */}
                 </div>
-                {error && <ErrorMessageDiv message={error} textSize={16} />}
-                {validPath && <ErrorMessageDiv message={'Valid Path'} color='#05df72' textSize={16} />}
             </div>
         </form>
     )

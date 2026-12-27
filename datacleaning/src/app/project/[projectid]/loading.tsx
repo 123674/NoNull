@@ -1,5 +1,5 @@
-import LoadingScreen from '@/components/widespread-components/LoadingScreen';
+import ProjectLoading from '@/components/websockets-components/ProjectLoading';
 
 export default function Loading() {
-    return <LoadingScreen />;
+    return <ProjectLoading />;
 }

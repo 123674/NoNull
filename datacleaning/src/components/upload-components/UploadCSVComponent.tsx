@@ -5,9 +5,7 @@ import { FiUpload } from "react-icons/fi";
 import { useRouter } from "next/navigation";
 import ErrorMessageDiv from "../widespread-components/ErrorMessageDiv";
 
-const UploadCSVComponent = ({ isLoading, setIsLoading }: { isLoading: boolean, setIsLoading: (state: boolean) => void }) => {
-    const [error, setError] = useState<string>('');
-
+const UploadCSVComponent = ({ isLoading, setIsLoading,error,setError }: { isLoading: boolean, error : string, setError : (e : string) => void , setIsLoading: (state: boolean) => void }) => {
     const router = useRouter();
     const onFileUpload = async (e: ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
@@ -48,20 +46,14 @@ const UploadCSVComponent = ({ isLoading, setIsLoading }: { isLoading: boolean, s
     }
     return (
         <>
-            <label htmlFor="uploadImage" className={`cursor-pointer ${isLoading ? 'pointer-events-none opacity-60' : ''}`}>
-                <h3 className='tracking-tight'>Upload CSV File</h3>
-                <div className='bg-background2 flex flex-col items-center justify-center h-24 rounded-lg'>
-                    <FiUpload className='text-[25.4px]' />
-                    <div className='mt-2'>
-                        <p className='text-mutedheadings '>.csv files</p>
-                    </div>
-                </div>
+            <label htmlFor="uploadImage" className={`flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-full px-3 py-2 text-sm font-medium text-mutedheadings-dark transition hover:bg-background-dark hover:text-primary-headings-dark focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-mutedheadings-dark sm:px-4 ${isLoading ? 'pointer-events-none opacity-60' : ''}`}>
+                    <FiUpload aria-hidden="true" />
+                    <span className="whitespace-nowrap">{isLoading ? 'Uploading...' : 'Upload CSV'}</span>
             </label>
-            {error && <ErrorMessageDiv message={error} textSize={16} />}
             <input
                 type='file'
                 id="uploadImage"
-                className='hidden'
+                className='sr-only'
                 multiple={false}
                 onChange={onFileUpload}
                 accept=".csv,text/csv"

@@ -18,13 +18,14 @@ UNIT_FACTORS = {"k": 1_000, "m": 1_000_000, "b": 1_000_000_000}
 
 
 def get_unit_token(value):
-    """Return alphabetic unit text, ignoring compact K/M/B scale suffixes."""
+    """Return the non-numeric unit text, preserving currency symbols."""
     if pd.isna(value):
         return ""
     text = str(value).strip()
-    if re.search(r"(?<=\d)[kKmMbB]$", text):
-        text = text[:-1]
-    return re.sub(r"[^A-Za-z]", "", text).lower()
+    if not re.search(r"\d", text):
+        return ""
+    text = re.sub(r"(?<=\d)\s*[kKmMbB]$", "", text)
+    return re.sub(r"[0-9\s,()+.\-]", "", text).casefold()
 
 
 def df_to_json(part):
@@ -47,8 +48,11 @@ def df_info(df):
     ]
 
 
-def table_options(columns, rows, row_options):
-    return {"columns": columns, "rows": rows, "row_options": row_options}
+def table_options(columns, rows, row_options, defaults=None):
+    options = {"columns": columns, "rows": rows, "row_options": row_options}
+    if defaults is not None:
+        options["defaults"] = defaults
+    return options
 
 
 def answer_value(answer, row, column):
@@ -76,11 +80,11 @@ def parse_number(value, factor=1.0):
         return None
     negative = text.startswith("(") and text.endswith(")")
     text = text.strip("()")
-    suffix_match = re.search(r"(?<=\d)([kKmMbB])$", text)
+    suffix_match = re.search(r"(?<=\d)\s*([kKmMbB])$", text)
     suffix_factor = UNIT_FACTORS[suffix_match.group(1).lower()] if suffix_match else 1
     if suffix_match:
         text = text[:suffix_match.start()]
-    unit = re.sub(r"[^A-Za-z]", "", text).lower()
+    unit = get_unit_token(text)
     if isinstance(factor, dict):
         factor = factor.get(unit, 1.0)
     # Remove currency symbols, commas, spaces, and other non-number characters.
@@ -94,10 +98,62 @@ def parse_number(value, factor=1.0):
         return None
 
 
-def convert_column(series, target, factor=1.0):
+def matches_conversion_rule(attribute_value, operator, comparison_value):
+    if pd.isna(attribute_value):
+        return False
+
+    operator = str(operator).strip()
+    if operator not in {"<", ">", "<=", ">=", "==", "!="}:
+        return False
+
+    left_number = parse_number(attribute_value)
+    right_number = parse_number(comparison_value)
+    if left_number is not None and right_number is not None:
+        left, right = left_number, right_number
+    else:
+        if operator not in {"==", "!="}:
+            return False
+        left = str(attribute_value).strip().casefold()
+        right = str(comparison_value).strip().casefold()
+
+    return {
+        "<": lambda: left < right,
+        ">": lambda: left > right,
+        "<=": lambda: left <= right,
+        ">=": lambda: left >= right,
+        "==": lambda: left == right,
+        "!=": lambda: left != right,
+    }[operator]()
+
+
+def convert_column(series, target, factor=1.0, rules=None, dataframe=None):
     target = target.lower()
     if target in {"float", "int"}:
-        converted = series.map(lambda value: parse_number(value, factor))
+        rules = rules or []
+        converted_values = []
+        for row_index, value in series.items():
+            unit = get_unit_token(value)
+            row_factor = 1.0
+            for rule in rules:
+                attribute = str(rule.get("attribute", ""))
+                if dataframe is None or attribute not in dataframe.columns:
+                    continue
+                if str(rule.get("unit", "")) != unit:
+                    continue
+                if not matches_conversion_rule(
+                    dataframe.at[row_index, attribute],
+                    rule.get("operator", "=="),
+                    rule.get("match_category", ""),
+                ):
+                    continue
+                try:
+                    row_factor = float(rule.get("factor", 1.0))
+                except (TypeError, ValueError):
+                    row_factor = 1.0
+                break
+            converted_values.append(parse_number(value, row_factor * factor))
+
+        converted = pd.Series(converted_values, index=series.index)
         numeric = pd.to_numeric(converted, errors="coerce")
         return numeric.round().astype("Int64") if target == "int" else numeric
     if target in {"string", "str"}:
@@ -116,6 +172,114 @@ def convert_column(series, target, factor=1.0):
     if target in {"datetime", "date"}:
         return pd.to_datetime(series, errors="coerce")
     return series
+
+
+def apply_derived_columns(df, rules):
+    operators = {"+", "-", "*", "/", "<", ">", "<=", ">=", "==", "!="}
+    for rule in rules:
+        name = str(rule.get("name", "")).strip().lower()
+        first_name = str(rule.get("column1", "")).strip()
+        operator = str(rule.get("operator", "")).strip()
+        second_value = str(rule.get("column2", "")).strip()
+
+        if not name or not first_name or not second_value:
+            raise ValueError("Each derived-column rule needs a name, Column 1, and Column 2 or value.")
+        if name in df.columns:
+            raise ValueError(f"Derived column '{name}' already exists. Choose a new name.")
+        if first_name not in df.columns:
+            raise ValueError(f"Column 1 '{first_name}' does not exist yet. Derived columns can only use existing columns and earlier derived columns.")
+        if operator not in operators:
+            raise ValueError(f"Operator '{operator}' is not supported.")
+
+        left = df[first_name]
+        if second_value in df.columns:
+            right = df[second_value]
+        else:
+            right = second_value
+
+        if operator in {"+", "-", "*", "/"}:
+            left_numeric = pd.to_numeric(left, errors="coerce")
+            if isinstance(right, pd.Series):
+                right_numeric = pd.to_numeric(right, errors="coerce")
+            else:
+                try:
+                    right_numeric = float(right)
+                except ValueError as error:
+                    raise ValueError(f"Arithmetic needs a numeric Column 2 or numeric value, got '{right}'.") from error
+
+            if operator == "+":
+                result = left_numeric + right_numeric
+            elif operator == "-":
+                result = left_numeric - right_numeric
+            elif operator == "*":
+                result = left_numeric * right_numeric
+            elif isinstance(right_numeric, pd.Series):
+                result = left_numeric.div(right_numeric.mask(right_numeric == 0))
+            elif right_numeric == 0:
+                result = pd.Series(float("nan"), index=df.index)
+            else:
+                result = left_numeric / right_numeric
+            df[name] = result
+            continue
+
+        if isinstance(right, pd.Series):
+            left_numeric = pd.to_numeric(left, errors="coerce")
+            right_numeric = pd.to_numeric(right, errors="coerce")
+            both_numeric = left.notna().eq(left_numeric.notna()).all() and right.notna().eq(right_numeric.notna()).all()
+            if both_numeric:
+                lhs, rhs = left_numeric, right_numeric
+            else:
+                lhs, rhs = left.astype("string"), right.astype("string")
+        else:
+            left_numeric = pd.to_numeric(left, errors="coerce")
+            try:
+                numeric_value = float(right)
+                lhs, rhs = left_numeric, numeric_value
+            except ValueError:
+                lhs, rhs = left.astype("string"), str(right)
+
+        comparisons = {
+            "<": lambda: lhs < rhs,
+            ">": lambda: lhs > rhs,
+            "<=": lambda: lhs <= rhs,
+            ">=": lambda: lhs >= rhs,
+            "==": lambda: lhs == rhs,
+            "!=": lambda: lhs != rhs,
+        }
+        df[name] = comparisons[operator]().astype("boolean")
+
+
+def apply_column_bounds(df, bounds):
+    keep = pd.Series(True, index=df.index)
+    decisions = []
+    for bound in bounds:
+        column = str(bound.get("column", "")).strip()
+        if column not in df.columns:
+            continue
+        lower_text = str(bound.get("lower", "")).strip()
+        upper_text = str(bound.get("upper", "")).strip()
+        lower = None if not lower_text or lower_text.casefold() in {"none", "null"} else parse_number(lower_text)
+        upper = None if not upper_text or upper_text.casefold() in {"none", "null"} else parse_number(upper_text)
+        if lower_text and lower is None and lower_text.casefold() not in {"none", "null"}:
+            raise ValueError(f"Lower bound for '{column}' must be numeric or blank.")
+        if upper_text and upper is None and upper_text.casefold() not in {"none", "null"}:
+            raise ValueError(f"Upper bound for '{column}' must be numeric or blank.")
+        if lower is not None and upper is not None and lower > upper:
+            raise ValueError(f"Lower bound for '{column}' cannot be greater than its upper bound.")
+
+        values = pd.to_numeric(df[column], errors="coerce")
+        out_of_bounds = pd.Series(False, index=df.index)
+        if lower is not None:
+            out_of_bounds |= values.notna() & (values < lower)
+        if upper is not None:
+            out_of_bounds |= values.notna() & (values > upper)
+        count = int(out_of_bounds.sum())
+        if count:
+            keep &= ~out_of_bounds
+            decisions.append(f"{column}: removed {count} rows outside [{lower if lower is not None else '-inf'}, {upper if upper is not None else 'inf'}]")
+
+    removed = int((~keep).sum())
+    return df.loc[keep].copy(), removed, decisions
 
 
 def suggest_derived_columns(df):
@@ -198,17 +362,28 @@ async def cleaner(r: Reporter, params):
         return
 
     # Agent 2: select each column's kind, type conversion, or removal.
-    kind_options = ["Categorical", "Numeric", "Discrete", "Non-Categorical"]
+    kind_options = ["Categorical", "Numerical", "Discrete", "Non-Categorical"]
     dtype_options = ["No Change", "String", "Int", "Float", "Boolean", "Datetime", "Delete"]
     rows = [str(col) for col in df.columns]
+    kind_defaults = []
+    for col in df.columns:
+        series = df[col]
+        unique_count = int(series.nunique(dropna=True))
+        if pd.api.types.is_numeric_dtype(series.dtype) and not pd.api.types.is_bool_dtype(series.dtype):
+            kind_defaults.append("Discrete" if unique_count < 10 else "Numerical")
+        elif pd.api.types.is_string_dtype(series.dtype) or pd.api.types.is_object_dtype(series.dtype):
+            kind_defaults.append("Categorical" if unique_count < 10 else "Non-Categorical")
+        else:
+            kind_defaults.append("Non-Categorical")
     choices = await r.ask(
         2,
-        "Choose the data kind, conversion, or removal action for each column.",
+        "Suggested data kinds are preselected from each column's type and number of unique values. Review or change them, then choose any datatype conversions.",
         kind="table_question",
         options=table_options(
             ["Column", "Kind Of Data", "Change DataType"],
             rows,
             [kind_options, dtype_options],
+            [[kind, "No Change"] for kind in kind_defaults],
         ),
     )
     for col in list(df.columns):
@@ -238,25 +413,113 @@ async def cleaner(r: Reporter, params):
                 df[col] = df[col].map(lambda value: value.strip().lower() if isinstance(value, str) else value)
         if target and target != "No Change":
             factor = 1.0
+            conversion_rules = []
             if target in {"Int", "Float"}:
-                units = sorted({get_unit_token(value) for value in df[col].dropna()} - {""})
-                if units:
-                    factor = {}
-                for unit in units:
-                    entered = await r.ask(
-                        2,
-                        f"Values in '{col}' use unit '{unit}'. Enter the factor to multiply values with this unit by (enter 1 to keep the same numeric scale).",
-                        kind="question",
-                    )
-                    try:
-                        factor[unit] = float(entered)
-                    except (TypeError, ValueError):
-                        factor[unit] = 1.0
-            df[col] = convert_column(df[col], target, factor)
+                categorical_attributes = [
+                    str(attribute)
+                    for attribute in df.columns
+                    if answer_value(choices, attribute, "Kind Of Data") in {"Categorical", "Discrete"}
+                ]
+                attribute_values = {
+                    attribute: [str(value) for value in df[attribute].dropna().drop_duplicates()]
+                    for attribute in categorical_attributes
+                }
+                unit_tokens = {get_unit_token(value) for value in df[col].dropna()}
+                units = sorted(unit_tokens - {""})
+                if "" in unit_tokens or not units:
+                    units.append("")
+                if len(units) > 1 and units[-1] == "":
+                    units = sorted(units[:-1]) + [""]
+                if not units:
+                    units = [""]
+                conversion_rules = await r.ask(
+                    2,
+                    f"Add conversion factors for '{col}'. A rule applies only when its attribute condition and extracted unit both match. Rules are checked top to bottom; unmatched rows use a factor of 1. Choose Skip below the table to use regular numeric parsing without extra rules.",
+                    kind="table_question",
+                    options={
+                        "mode": "conversion_rules",
+                        "columns": ["Attribute", "Operator", "Match Category", "Unit", "Conversion Factor"],
+                        "rows": [],
+                        "row_options": [],
+                        "attributes": [str(attribute) for attribute in df.columns],
+                        "operators": ["==", "!=", "<", ">", "<=", ">="],
+                        "categorical_attributes": categorical_attributes,
+                        "attribute_values": attribute_values,
+                        "units": units,
+                    },
+                )
+                if not isinstance(conversion_rules, list):
+                    conversion_rules = []
+            df[col] = convert_column(df[col], target, factor, conversion_rules, df)
             conversions.append(f"{col} -> {target}")
             await r.report("progress", progress=f"Converted '{col}' to {target}.", agent=2)
 
-    # Agent 3: correlation, derived columns, IQR outliers, and user-selected removals.
+    # Agent 3: user-defined derived columns and explicit numeric bounds.
+    derived_rules = await r.ask(
+        3,
+        "Create any derived columns you need. Each row defines one expression. You can use existing columns and derived columns from earlier rows.",
+        kind="table_question",
+        options={
+            "mode": "derived_columns",
+            "columns": ["Derived Column", "Column 1", "Operator", "Column 2 / Value"],
+            "rows": [],
+            "row_options": [],
+            "attributes": [str(column) for column in df.columns],
+            "operators": ["+", "-", "*", "/", "<", ">", "<=", ">=", "==", "!="],
+        },
+    )
+    if isinstance(derived_rules, list) and derived_rules:
+        try:
+            apply_derived_columns(df, derived_rules)
+            for rule in derived_rules:
+                name = str(rule.get("name", "")).strip().lower()
+                if name in df.columns:
+                    await r.report("progress", progress=f"Created derived column '{name}'.", agent=3)
+        except (TypeError, ValueError, KeyError) as error:
+            await r.report("error", message=f"Could not create derived columns: {error}", agent=3)
+            return
+
+    numeric_columns = [str(column) for column in df.select_dtypes(include="number").columns]
+    if numeric_columns:
+        bounds_description = pd.DataFrame([
+            {
+                "Column": column,
+                "Lower (current min)": pd.to_numeric(df[column], errors="coerce").min(),
+                "Upper (current max)": pd.to_numeric(df[column], errors="coerce").max(),
+                "Nulls": int(df[column].isna().sum()),
+            }
+            for column in numeric_columns
+        ])
+        await r.report("table", data=df_to_json(bounds_description), agent=3)
+        bounds = await r.ask(
+            3,
+            "Set the allowed lower and upper values for each numeric column, including derived columns. Rows outside any entered bound will be removed. The starting values are the current minimum and maximum; edit them to trim the range, or leave a cell blank for no bound.",
+            kind="table_question",
+            options={
+                "mode": "column_bounds",
+                "columns": ["Column", "Lower Bound", "Upper Bound"],
+                "rows": numeric_columns,
+                "row_options": [],
+                "bounds": [
+                    {
+                        "column": column,
+                        "lower": "" if pd.isna(pd.to_numeric(df[column], errors="coerce").min()) else str(pd.to_numeric(df[column], errors="coerce").min()),
+                        "upper": "" if pd.isna(pd.to_numeric(df[column], errors="coerce").max()) else str(pd.to_numeric(df[column], errors="coerce").max()),
+                    }
+                    for column in numeric_columns
+                ],
+            },
+        )
+        if isinstance(bounds, list):
+            try:
+                df, bounds_removed, bounds_decisions = apply_column_bounds(df, bounds)
+                outlier_decisions.extend(bounds_decisions)
+                await r.report("progress", progress=f"Removed {bounds_removed} rows outside the selected column bounds.", agent=3)
+            except (TypeError, ValueError, KeyError) as error:
+                await r.report("error", message=f"Could not apply column bounds: {error}", agent=3)
+                return
+
+    # Agent 4: correlations, IQR outliers, and user-selected column removals.
     numeric = df.select_dtypes(include="number")
     pairs = []
     for i, first in enumerate(numeric.columns):
@@ -265,23 +528,16 @@ async def cleaner(r: Reporter, params):
             if pd.notna(corr) and abs(corr) >= 0.90:
                 pairs.append((first, second, round(float(corr), 3)))
     if pairs:
-        await r.report("table", data=df_to_json(pd.DataFrame(pairs, columns=["Column 1", "Column 2", "Correlation"])), agent=3)
+        await r.report("table", data=df_to_json(pd.DataFrame(pairs, columns=["Column 1", "Column 2", "Correlation"])), agent=4)
         for first, second, corr in pairs:
             if first not in df.columns or second not in df.columns:
                 continue
-            choice = await r.ask(3, f"'{first}' and '{second}' have correlation {corr}. Choose which column to remove, or keep both.", kind="table_question", options=table_options(["Pair", "Action"], ["correlated_columns"], [["Keep both", f"Drop {first}", f"Drop {second}"]]))
+            choice = await r.ask(4, f"'{first}' and '{second}' have correlation {corr}. Choose which column to remove, or keep both.", kind="table_question", options=table_options(["Pair", "Action"], ["correlated_columns"], [["Keep both", f"Drop {first}", f"Drop {second}"]]))
             action = answer_value(choice, "correlated_columns", "Action")
             if action == f"Drop {first}" and first in df.columns:
-                await drop_col(df, first, r, 3)
+                await drop_col(df, first, r, 4)
             elif action == f"Drop {second}" and second in df.columns:
-                await drop_col(df, second, r, 3)
-
-    for col in suggest_derived_columns(df):
-        if col not in df.columns:
-            continue
-        remove = await r.ask(3, f"'{col}' looks like a derived numeric column. Remove it? (yes/no)", kind="confirmation")
-        if str(remove).lower() == "yes":
-            await drop_col(df, col, r, 3)
+                await drop_col(df, second, r, 4)
 
     for col in list(df.select_dtypes(include="number").columns):
         values = df[col].dropna()
@@ -292,27 +548,44 @@ async def cleaner(r: Reporter, params):
         mask = ((df[col] < q1 - 1.5 * iqr) | (df[col] > q3 + 1.5 * iqr)).fillna(False)
         count = int(mask.sum())
         if count:
-            remove = await r.ask(3, f"'{col}' has {count} IQR outlier rows. Remove those rows? (yes/no)", kind="confirmation")
+            remove = await r.ask(4, f"'{col}' has {count} IQR outlier rows. Remove those rows? (yes/no)", kind="confirmation")
             if str(remove).lower() == "yes":
                 df = df.loc[~mask].copy()
                 outlier_decisions.append(f"{col}: removed {count} rows")
-                await r.report("progress", progress=f"Removed {count} rows with outliers in '{col}'.", agent=3)
+                await r.report("progress", progress=f"Removed {count} rows with outliers in '{col}'.", agent=4)
             else:
                 outlier_decisions.append(f"{col}: kept {count} outlier rows")
 
     # Offer removal of any remaining column explicitly.
     if len(df.columns):
         remove_columns = await r.ask(
-            3,
+            4,
             "Choose columns to remove, or keep each column.",
             kind="table_question",
             options=table_options(["Column", "Action"], [str(col) for col in df.columns], [["Keep", "Remove"] for _ in df.columns]),
         )
         for col in list(df.columns):
             if answer_value(remove_columns, col, "Action") == "Remove":
-                await drop_col(df, col, r, 3)
+                await drop_col(df, col, r, 4)
 
-    # Agent 4: group-based missing-value filling and report.
+    # Agent 5: group-based missing-value filling and report.
+    missing_before_fill = [
+        {
+            "Column": str(column),
+            "Missing Values Before Fill": int(df[column].isna().sum()),
+            "Data Type": str(df[column].dtype),
+        }
+        for column in df.columns
+        if df[column].isna().any()
+    ]
+    if missing_before_fill:
+        await r.report(
+            "progress",
+            progress="Columns with missing values before filling are listed below.",
+            agent=5,
+        )
+        await r.report("table", data=df_to_json(pd.DataFrame(missing_before_fill)), agent=5)
+
     for col in list(df.columns):
         missing = int(df[col].isna().sum())
         if not missing:
@@ -333,7 +606,7 @@ async def cleaner(r: Reporter, params):
                 prompt = f"'{col}' has {remaining} missing values. Choose a column to group by, or choose Skip."
 
             selection = await r.ask(
-                4,
+                5,
                 prompt,
                 kind="table_question",
                 options=table_options(["Column", "Group By"], [str(col)], [["Skip"] + available_groups]),
@@ -346,15 +619,24 @@ async def cleaner(r: Reporter, params):
             available_groups.remove(group_col)
             grouped_by.append(group_col)
             before_group = remaining
+            group_key = df[group_col].astype("object")
+            missing_group_key = object()
+            group_key = group_key.where(group_key.notna(), missing_group_key)
+            grouped_values = pd.DataFrame({"group_key": group_key, "target": df[col]}, index=df.index)
             if pd.api.types.is_numeric_dtype(df[col]):
-                fill_values = df.groupby(group_col, dropna=False)[col].transform("median")
+                group_fill = grouped_values.groupby("group_key", sort=False)["target"].median()
+                fill_values = group_key.map(group_fill)
                 if pd.api.types.is_integer_dtype(df[col]):
                     fill_values = fill_values.round().astype("Int64")
             else:
                 def group_mode(series):
-                    mode = series.mode(dropna=True)
-                    return mode.iloc[0] if not mode.empty else pd.NA
-                fill_values = df.groupby(group_col, dropna=False)[col].transform(group_mode)
+                    values = series.dropna()
+                    if values.empty:
+                        return pd.NA
+                    counts = values.value_counts(dropna=True, sort=True)
+                    return counts.index[0] if not counts.empty else pd.NA
+                group_fill = grouped_values.groupby("group_key", sort=False)["target"].agg(group_mode)
+                fill_values = group_key.map(group_fill)
             df[col] = df[col].fillna(fill_values)
             remaining = int(df[col].isna().sum())
             filled_this_group = before_group - remaining
@@ -362,14 +644,14 @@ async def cleaner(r: Reporter, params):
             await r.report(
                 "progress",
                 progress=f"Grouping '{col}' by '{group_col}' filled {filled_this_group} of the {before_group} remaining nulls; {remaining} remain.",
-                agent=4,
+                agent=5,
             )
 
         fallback_label = ""
         if remaining and not skipped:
             if pd.api.types.is_numeric_dtype(df[col]):
                 fallback = await r.ask(
-                    4,
+                    5,
                     f"No more grouping columns remain for '{col}'. Enter one numeric value to fill the {remaining} remaining nulls, or type Skip.",
                     kind="question",
                 )
@@ -383,7 +665,7 @@ async def cleaner(r: Reporter, params):
                 categories = list(dict.fromkeys(str(value) for value in df[col].dropna().unique()))
                 if categories:
                     fallback = await r.ask(
-                        4,
+                        5,
                         f"No more grouping columns remain for '{col}'. Choose an existing category to fill the {remaining} remaining nulls, or choose Skip.",
                         kind="table_question",
                         options=table_options(["Column", "Fill With"], [str(col)], [["Skip"] + categories]),
@@ -408,14 +690,14 @@ async def cleaner(r: Reporter, params):
 
         groups_text = ", ".join(grouped_by) if grouped_by else "none"
         null_fills.append(f"{col} grouped by {groups_text}; {filled_total} filled, {remaining} remain{fallback_label}")
-        await r.report("progress", progress=f"'{col}': filled {filled_total} of {missing} missing values; {remaining} remain.", agent=4)
+        await r.report("progress", progress=f"'{col}': filled {filled_total} of {missing} missing values; {remaining} remain.", agent=5)
 
     CLEANED_DIR.mkdir(parents=True, exist_ok=True)
     safe_id = re.sub(r"[^A-Za-z0-9_-]", "", str(params.get("file_id") or "dataset")) or "dataset"
     output_name = f"cleaned_{safe_id}.csv"
     output_path = CLEANED_DIR / output_name
     df.to_csv(output_path, index=False)
-    await r.report("download", agent=4, filename=output_name, url=f"/api/downloads/{output_name}")
+    await r.report("download", agent=5, filename=output_name, url=f"/api/downloads/{output_name}")
     await r.report("table", data=df_to_json(pd.DataFrame([
         ["Starting rows", before_rows],
         ["Final rows", len(df)],
@@ -427,5 +709,5 @@ async def cleaner(r: Reporter, params):
         ["Null fills", "; ".join(null_fills) or "None"],
         ["Null cells remaining", int(df.isna().sum().sum())],
         ["Output file", output_name],
-    ], columns=["Report", "Result"])), agent=4)
-    await r.report("progress", progress="Cleaning complete. Use the download link to save the cleaned CSV.", agent=4)
+    ], columns=["Report", "Result"])), agent=5)
+    await r.report("progress", progress="Cleaning complete. Use the download link to save the cleaned CSV.", agent=5)

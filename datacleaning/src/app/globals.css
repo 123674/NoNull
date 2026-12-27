@@ -31,33 +31,35 @@ body {
 }
 
 
-h1 {
-  font-size: 66.07px;
-  font-weight: 500;
-}
+@layer base {
+  h1 {
+    font-size: 66.07px;
+    font-weight: 500;
+  }
 
-h2 {
-  font-size: 40.96px;
-}
+  h2 {
+    font-size: 40.96px;
+  }
 
-h3 {
-  font-size: 32.25px;
-}
+  h3 {
+    font-size: 32.25px;
+  }
 
-h4 {
-  font-size: 25.4px;
-}
+  h4 {
+    font-size: 25.4px;
+  }
 
-h5 {
-  font-size: 20px;
-}
+  h5 {
+    font-size: 20px;
+  }
 
-h6 {
-  font-size: 15.74px;
-}
+  h6 {
+    font-size: 15.74px;
+  }
 
-p {
-  font-size: 15.74px;
+  p {
+    font-size: 15.74px;
+  }
 }
 
 html {
@@ -65,35 +67,37 @@ html {
 }
 
 /* Small */
-@media (width < 48rem) {
-  h1 {
-    font-size: 32.25px;
-    font-weight: 500;
-  }
+@layer base {
+  @media (width < 48rem) {
+    h1 {
+      font-size: 32.25px;
+      font-weight: 500;
+    }
 
-  h2 {
-    font-size: 25.4px;
-  }
+    h2 {
+      font-size: 25.4px;
+    }
 
-  h3 {
-    font-size: 20px;
-  }
+    h3 {
+      font-size: 20px;
+    }
 
-  h4 {
-    font-size: 15.74px;
-  }
+    h4 {
+      font-size: 15.74px;
+    }
 
-  h5 {
-    font-size: 12.4px;
-  }
+    h5 {
+      font-size: 12.4px;
+    }
 
-  h6 {
-    font-size: 9.76px;
+    h6 {
+      font-size: 9.76px;
 
-  }
+    }
 
-  p {
-    font-size: 9.76px;
+    p {
+      font-size: 9.76px;
+    }
   }
 }
 
@@ -104,4 +108,20 @@ html {
 
 .button-effects:active{
   transform: scale(0.95);
+}
+
+:root {
+  interpolate-size: allow-keywords;
+}
+
+.collapse-height {
+  height: 0;
+  overflow: hidden;
+  transition: height 300ms ease;
+}
+
+.expand-height {
+  height: auto;
+  overflow: hidden;
+  transition: height 300ms ease;
 }

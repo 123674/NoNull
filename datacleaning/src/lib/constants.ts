@@ -1,2 +1,9 @@
 export const BACKEND_API_ROUTE : string = process.env.NEXT_PUBLIC_BACKEND_API_ROUTE!;
 export const BACKEND_WEBSOCKET : string = process.env.NEXT_PUBLIC_BACKEND_WEBSOCKET!;
+export const SITE_URL: string = process.env.NEXT_PUBLIC_SITE_URL ?? "https://nonull.app";
+export const LOGO_LIGHT : string = "/main.png";
+export const ACCENT_COLORS_NULLBEAM = ['#EAFF55', '#C9B7FF', '#F5C2DD', '#B9E5DC', '#FFD39C', '#B9C8FF', '#E9E9E6'];
+export const UPLOADCSV : string = "/uploadcsv.png";
+export const UPLOADKAGGLELINK : string = "/uploadkagglelink.png";
+export const EFFORT : string = "/effort.png";
+export const EXPORT : string = "/export.png";
