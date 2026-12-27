@@ -53,7 +53,6 @@ async def load_kaggle(pathData : PathRes):
     try:
         upload_csv_object(input_object_path(file_id), source_path.read_bytes())
     except Exception as error:
-        print(f"Kaggle CSV storage upload failed: {type(error).__name__}: {error!r}")
         raise HTTPException(502, "Could not save the Kaggle CSV to file storage.") from error
 
     return {"file_id" : file_id,"method" : "kaggle", "original_name":pathData.path}
