@@ -74,10 +74,10 @@ export default function AboutPage() {
     <div className="min-h-screen bg-background-dark font-Inter text-primary-headings-dark">
       <TopBar links={[{ link: "/", text: "Home" }, { link: "/usage", text: "Usage" }]} />
       <main className="mx-auto max-w-5xl  flex flex-col items-center px-5 pb-24 pt-16 sm:px-10 sm:pt-24">
-        <div className="max-w-180">
+        <div className="max-w-190">
           <div className="">
             <h1 className="font-Inter text-center leading-tight tracking-[-0.045em] ">
-              A bigger broom to clean your dataset faster
+              A smarter broom to clean your dataset into shape
             </h1>
             <p className="mt-6 mx-6 text-center text-base leading-7 text-para-dark">
               NoNull from NullBeam is a web application that turns dataset cleaning into a guided workspace. Upload a CSV or load one from Kaggle, then follow along as a team of agents inspects the data, asks for input when a decision is needed, and prepares a cleaned file.

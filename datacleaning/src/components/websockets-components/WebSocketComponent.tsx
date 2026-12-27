@@ -537,7 +537,7 @@ const WebSocketComponent = ({ projectid }: { projectid: string }) => {
 
     return (
         <div className="min-h-screen relative bg-background-dark pb-28 font-Inter text-primary-headings-dark">
-            <header className="fixed top-0 left-0 w-full border-b border-border-dark bg-background-dark">
+            <header className="fixed inset-x-0 top-0 z-50 isolate border-b border-border-dark bg-background-dark">
                 <nav className="mx-auto flex min-h-16 max-w-6xl items-center justify-between gap-4 px-4 sm:px-8">
                     <div className="flex min-w-0 items-center gap-3">
                         <Link href="/" className="shrink-0 rounded-full bg-background2-dark px-3.5 py-2 text-sm font-semibold tracking-tight text-primary-headings-dark transition hover:bg-border-dark">NoNull</Link>
@@ -551,7 +551,7 @@ const WebSocketComponent = ({ projectid }: { projectid: string }) => {
             </header>
             {isStarting && !error && <LoadingScreen message="Connecting to the data-cleaning agents..." />}
 
-            <main className="flex mt-10 w-full justify-center px-4 sm:px-8">
+            <main className="relative z-0 mt-10 flex w-full justify-center px-4 sm:px-8">
                 <div className="w-full max-w-5xl py-5">
                     {error && <p role="alert" className="mt-2 rounded-xl border border-red-900 bg-red-950/40 p-4 text-sm leading-6 text-red-200">{error}</p>}
                     {Object.entries(messages).map(([agent, agentMessages]) => (
@@ -687,7 +687,7 @@ const WebSocketComponent = ({ projectid }: { projectid: string }) => {
                 </div>
             </main>
 
-            <form onSubmit={submitTextAnswer} className="fixed bottom-0 left-0 z-30 flex w-full justify-center bg-background-dark/95 px-3 pb-3 pt-1 backdrop-blur">
+            <form onSubmit={submitTextAnswer} className="fixed inset-x-0 bottom-0 z-40 flex w-full justify-center bg-background-dark/95 px-3 pb-3 pt-1 backdrop-blur">
                 <div className="w-full max-w-264">
                     <div className="flex rounded-[28px] border border-border-dark bg-background2-dark px-2 shadow-[0_28px_100px_-48px_rgba(0,0,0,0.9)] sm:rounded-full sm:p-2.5">
                         <textarea
