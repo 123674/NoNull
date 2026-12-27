@@ -9,7 +9,7 @@ const nextConfig: NextConfig = {
     return [
       {
         source : "/api/:path*",
-        destination : `${process.env.NEXT_PUBLIC_BACKEND_API_ROUTE}:path*`
+        destination : `${process.env.NEXT_PUBLIC_BACKEND_API_ROUTE}/:path*`
       }
     ]
   },
