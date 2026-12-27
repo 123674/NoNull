@@ -2,9 +2,9 @@ from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
+from constants import CLEANED_DIR
 
 router = APIRouter()
-CLEANED_DIR = Path(__file__).resolve().parents[1] / "cleaned"
 
 
 @router.get("/downloads/{filename}")

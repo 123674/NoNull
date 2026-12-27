@@ -1,5 +1,6 @@
 import kagglehub
 import pandas as pd
+from pathlib import Path
 from returntypeconv import ReturnTypeConvention
 
 def getMethodOfInput() -> ReturnTypeConvention[str]:
@@ -23,7 +24,7 @@ def loadDataViaKaggle(url:str,fileName:str) -> ReturnTypeConvention[str]:
         print("Url : ",url)
         path = kagglehub.dataset_download(url)
         print("Path : ",path)
-        return {"success": True, "data": path+"\\"+fileName, "error" : None }
+        return {"success": True, "data": str(Path(path) / fileName), "error" : None }
     except Exception as e:
         return {"success": False, "data": None, "error" : e }
 
@@ -41,7 +42,7 @@ def splitUrlAndFile(path:str) -> ReturnTypeConvention[list[str]]:
 def joinUrlAndFile(path:str,file:str) -> ReturnTypeConvention[str]:
     if(not file.endswith(".csv")):
         return {"success": False, "data": None, "error" : "File does not contain the file name" }
-    return {"success": True, "data": path+"\\"+file, "error" : None }
+    return {"success": True, "data": str(Path(path) / file), "error" : None }
 
 def loadDataViaCSV(path:str) -> ReturnTypeConvention[pd.DataFrame]:
     try:

@@ -1,16 +1,12 @@
 import json
 import re
-from pathlib import Path
 
 import pandas as pd
 from rapidfuzz import process
 
-from loadingdata import loadDataViaCSV, splitUrlAndFile, loadDataViaKaggle
+from constants import CLEANED_DIR, UPLOAD_DIR
+from loadingdata import loadDataViaCSV
 from reporter import Reporter
-
-BASE_DIR = Path(__file__).resolve().parent
-UPLOAD_DIR = BASE_DIR / "uploads"
-CLEANED_DIR = BASE_DIR / "cleaned"
 
 TRUE_VALUES = {"true", "t", "yes", "y", "1", "on"}
 FALSE_VALUES = {"false", "f", "no", "n", "0", "off"}
@@ -301,24 +297,15 @@ def suggest_derived_columns(df):
 
 
 async def cleaner(r: Reporter, params):
-    method = params.get("method", "csv")
-    original_name = params.get("original_name", "dataset.csv")
-
     await r.report("progress", progress="Loading the dataset...", agent=1)
-    if method == "kaggle":
-        split_result = splitUrlAndFile(original_name)
-        if not split_result["success"]:
-            await r.report("error", message=str(split_result["error"]), agent=1)
-            return
-        url, filename = split_result["data"]
-        path_result = loadDataViaKaggle(url, filename)
-        if not path_result["success"]:
-            await r.report("error", message=str(path_result["error"]), agent=1)
-            return
-        dataset_path = path_result["data"]
-    else:
-        file_id = params.get("file_id")
-        dataset_path = UPLOAD_DIR / f"{file_id}.csv" if file_id else original_name
+    file_id = str(params.get("file_id") or "")
+    if not re.fullmatch(r"[A-Fa-f0-9]{32}", file_id):
+        await r.report("error", message="The dataset file ID is missing or invalid. Upload the dataset again.", agent=1)
+        return
+    dataset_path = UPLOAD_DIR / f"{file_id}.csv"
+    if not dataset_path.is_file():
+        await r.report("error", message="The uploaded dataset could not be found in server storage. Upload it again.", agent=1)
+        return
 
     load_result = loadDataViaCSV(str(dataset_path))
     if not load_result["success"]:
